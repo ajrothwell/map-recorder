@@ -186,6 +186,37 @@
             <label>FPS:</label>
             <input type="number" id="fpsInput" value="60">
         </div>
+        <div class="setting-group">
+            <label>Zoom:</label>
+            <input type="number" id="zoomInput" value="19" min="0" max="22" step="0.1">
+        </div>
+        <div class="setting-group">
+            <label>Pitch:</label>
+            <input type="number" id="pitchInput" value="60" min="0" max="85" step="1">
+        </div>
+        <div class="setting-group">
+            <label>Map Style:</label>
+            <select id="styleInput">
+                <option value="mapbox://styles/mapbox/standard">Standard (3D)</option>
+                <option value="mapbox://styles/mapbox/streets-v12">Streets</option>
+                <option value="mapbox://styles/mapbox/outdoors-v12">Outdoors</option>
+                <option value="mapbox://styles/mapbox/light-v11">Light</option>
+                <option value="mapbox://styles/mapbox/dark-v11">Dark</option>
+                <option value="mapbox://styles/mapbox/satellite-v9">Satellite</option>
+                <option value="mapbox://styles/mapbox/satellite-streets-v12">Satellite Streets</option>
+                <option value="mapbox://styles/mapbox/navigation-day-v1">Navigation Day</option>
+                <option value="mapbox://styles/mapbox/navigation-night-v1">Navigation Night</option>
+            </select>
+        </div>
+        <div class="setting-group">
+            <label>Direction:</label>
+            <select id="directionInput">
+                <option value="forward">Forward</option>
+                <option value="backward">Backward</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+            </select>
+        </div>
     </div>
     
     <div class="instructions">
@@ -218,6 +249,10 @@
         const widthInput = document.getElementById('widthInput');
         const heightInput = document.getElementById('heightInput');
         const fpsInput = document.getElementById('fpsInput');
+        const zoomInput = document.getElementById('zoomInput');
+        const pitchInput = document.getElementById('pitchInput');
+        const styleInput = document.getElementById('styleInput');
+        const directionInput = document.getElementById('directionInput');
         
         function parseGPSData(text) {
             const lines = text.split('\n');
@@ -306,7 +341,11 @@
                 const width = parseInt(widthInput.value);
                 const height = parseInt(heightInput.value);
                 const fps = parseInt(fpsInput.value);
-                
+                const zoom = parseFloat(zoomInput.value);
+                const pitch = parseInt(pitchInput.value);
+                const mapStyle = styleInput.value;
+                const direction = directionInput.value;
+
                 const correctedWidth = Math.round(height * 7 / 9);
                 
                 console.log('=== ATTEMPTING TO OPEN POPUP ===');
@@ -334,9 +373,9 @@
                 const htmlContent = '<!DOCTYPE html>' +
                 '<html><head>' +
                 '<meta charset="UTF-8">' +
-                '<title>Recording</title>' +
+                '<title>Recording - ' + correctedWidth + 'x' + height + '</title>' +
                 '<link href="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.css" rel="stylesheet"/>' +
-                '<style>*{margin:0;padding:0}body{overflow:hidden;background:#fff}#map{width:100vw;height:100vh}</style>' +
+                '<style>*{margin:0;padding:0}html,body{width:100vw;height:100vh;overflow:hidden;background:#ff0000;display:flex;align-items:center;justify-content:center}#map{width:' + correctedWidth + 'px;height:' + height + 'px;position:relative;border:4px solid #00ff00;box-sizing:border-box}.mapboxgl-ctrl-attrib,.mapboxgl-ctrl-logo,.mapboxgl-compact{display:none!important}</style>' +
                 '</head><body><div id="map"></div>' +
                 '<script src="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.js"><' + '/script>' +
                 '</body></html>';
@@ -370,31 +409,71 @@
                 console.log('Initializing map...');
 
                 // Initialize Mapbox GL map
-                popup.mapboxgl.accessToken = 'pk.eyJ1IjoiYWpyb3Rod2VsbCIsImEiOiJjbTRxOWY4czkwMjFiMmpzOWticzJ1eXg5In0.aRQlvGh9QDwkxHdGd8v5Ew';
+                popup.mapboxgl.accessToken = 'pk.eyJ1IjoiYWpyb3Rod2VsbCIsImEiOiJXa3ZKNDg0In0.gFdKTdvy550fY_iy16YkSA';
 
                 const popupMap = new popup.mapboxgl.Map({
                     container: 'map',
-                    style: 'mapbox://styles/mapbox/streets-v12',
+                    style: mapStyle,
                     center: [gpsData[0].lon, gpsData[0].lat],
-                    zoom: 17,
+                    zoom: zoom,
+                    pitch: pitch, // Tilt the map for 3D perspective (0-85 degrees)
                     interactive: false,
                     attributionControl: false
                 });
 
                 console.log('Adding marker...');
 
-                // Create marker element
+                // Create marker element (circle)
                 const markerEl = popup.document.createElement('div');
                 markerEl.style.width = '20px';
                 markerEl.style.height = '20px';
                 markerEl.style.borderRadius = '50%';
-                markerEl.style.background = '#2196F3';
-                markerEl.style.border = '4px solid white';
-                markerEl.style.boxShadow = '0 0 15px rgba(33,150,243,0.8)';
+                markerEl.style.backgroundColor = '#2196F3';
+                markerEl.style.border = '3px solid white';
+                markerEl.style.boxShadow = '0 0 10px rgba(33,150,243,0.8)';
 
-                const popupMarker = new popup.mapboxgl.Marker({ element: markerEl })
+                const popupMarker = new popup.mapboxgl.Marker({
+                    element: markerEl,
+                    anchor: 'center'
+                })
                     .setLngLat([gpsData[0].lon, gpsData[0].lat])
                     .addTo(popupMap);
+
+                // Function to calculate bearing between two points
+                const calculateBearing = (lat1, lon1, lat2, lon2) => {
+                    const toRadians = (deg) => deg * Math.PI / 180;
+                    const toDegrees = (rad) => rad * 180 / Math.PI;
+
+                    const dLon = toRadians(lon2 - lon1);
+                    const y = Math.sin(dLon) * Math.cos(toRadians(lat2));
+                    const x = Math.cos(toRadians(lat1)) * Math.sin(toRadians(lat2)) -
+                              Math.sin(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.cos(dLon);
+                    const bearing = toDegrees(Math.atan2(y, x));
+
+                    return (bearing + 360) % 360; // Normalize to 0-360
+                };
+
+                // Smooth bearing using exponential moving average
+                let smoothedBearing = null;
+                const smoothBearing = (newBearing, alpha = 0.15) => {
+                    if (smoothedBearing === null) {
+                        smoothedBearing = newBearing;
+                        return newBearing;
+                    }
+
+                    // Handle angle wrapping (e.g., transition from 359° to 1°)
+                    let diff = newBearing - smoothedBearing;
+                    if (diff > 180) diff -= 360;
+                    if (diff < -180) diff += 360;
+
+                    // Apply exponential moving average
+                    smoothedBearing = smoothedBearing + alpha * diff;
+
+                    // Normalize to 0-360
+                    smoothedBearing = (smoothedBearing + 360) % 360;
+
+                    return smoothedBearing;
+                };
 
                 // Wait for map to load
                 await new Promise(resolve => {
@@ -507,6 +586,7 @@
                 });
                 
                 // Update map as video plays
+                let lastIndex = -1;
                 const updateMap = function() {
                     if (!popup || popup.closed) return;
 
@@ -519,7 +599,42 @@
                         const point = gpsData[index];
                         try {
                             popupMarker.setLngLat([point.lon, point.lat]);
-                            popupMap.setCenter([point.lon, point.lat]);
+
+                            // Calculate and apply bearing using a look-ahead window for smoothing
+                            if (index !== lastIndex) {
+                                // Look ahead up to 10 points or to the end
+                                const lookAhead = Math.min(10, gpsData.length - index - 1);
+
+                                if (lookAhead > 0) {
+                                    const futurePoint = gpsData[index + lookAhead];
+                                    let rawBearing = calculateBearing(
+                                        point.lat, point.lon,
+                                        futurePoint.lat, futurePoint.lon
+                                    );
+
+                                    // Adjust bearing based on direction mode
+                                    if (direction === 'backward') {
+                                        rawBearing = (rawBearing + 180) % 360;
+                                    } else if (direction === 'left') {
+                                        rawBearing = (rawBearing - 90 + 360) % 360;
+                                    } else if (direction === 'right') {
+                                        rawBearing = (rawBearing + 90) % 360;
+                                    }
+
+                                    // Apply exponential moving average smoothing
+                                    const bearing = smoothBearing(rawBearing);
+                                    console.log(`Index: ${index}, Raw: ${rawBearing.toFixed(1)}°, Smoothed: ${bearing.toFixed(1)}°, Mode: ${direction}`);
+
+                                    // Rotate the map instead of the marker
+                                    popupMap.setBearing(bearing);
+                                    popupMap.setCenter([point.lon, point.lat]);
+                                } else {
+                                    popupMap.setCenter([point.lon, point.lat]);
+                                }
+                                lastIndex = index;
+                            } else {
+                                popupMap.setCenter([point.lon, point.lat]);
+                            }
                         } catch (e) {
                             console.error('Update error:', e);
                         }
