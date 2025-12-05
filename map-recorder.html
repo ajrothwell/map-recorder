@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GPS Map Video Recorder</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <link href="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.css" rel="stylesheet" />
+    <script src="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.js"></script>
     <style>
         * {
             margin: 0;
@@ -335,80 +335,82 @@
                 '<html><head>' +
                 '<meta charset="UTF-8">' +
                 '<title>Recording</title>' +
-                '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>' +
+                '<link href="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.css" rel="stylesheet"/>' +
                 '<style>*{margin:0;padding:0}body{overflow:hidden;background:#fff}#map{width:100vw;height:100vh}</style>' +
                 '</head><body><div id="map"></div>' +
-                '<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><' + '/script>' +
+                '<script src="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.js"><' + '/script>' +
                 '</body></html>';
-                
+
                 popup.document.write(htmlContent);
                 popup.document.close();
-                
-                console.log('Waiting for Leaflet to load in popup...');
-                
-                // Wait for Leaflet to load
+
+                console.log('Waiting for Mapbox GL to load in popup...');
+
+                // Wait for Mapbox GL to load
                 await new Promise((resolve, reject) => {
                     let attempts = 0;
                     const checkInterval = setInterval(() => {
                         attempts++;
-                        console.log('Check attempt', attempts, '- Leaflet loaded?', !!popup.L);
-                        
+                        console.log('Check attempt', attempts, '- Mapbox GL loaded?', !!popup.mapboxgl);
+
                         if (attempts > 50) {
                             clearInterval(checkInterval);
-                            reject(new Error('Timeout waiting for Leaflet'));
+                            reject(new Error('Timeout waiting for Mapbox GL'));
                             return;
                         }
-                        
-                        if (popup.L) {
+
+                        if (popup.mapboxgl) {
                             clearInterval(checkInterval);
-                            console.log('Leaflet loaded successfully!');
+                            console.log('Mapbox GL loaded successfully!');
                             resolve();
                         }
                     }, 200);
                 });
                 
                 console.log('Initializing map...');
-                
-                // Initialize map
-                const popupMap = popup.L.map('map', {
-                    zoomControl: false,
-                    attributionControl: false,
-                    dragging: false,
-                    touchZoom: false,
-                    doubleClickZoom: false,
-                    scrollWheelZoom: false,
-                    boxZoom: false,
-                    keyboard: false
-                }).setView([gpsData[0].lat, gpsData[0].lon], 17);
-                
-                console.log('Adding tiles...');
-                
-                popup.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    maxZoom: 19
-                }).addTo(popupMap);
-                
+
+                // Initialize Mapbox GL map
+                popup.mapboxgl.accessToken = 'pk.eyJ1IjoiYWpyb3Rod2VsbCIsImEiOiJjbTRxOWY4czkwMjFiMmpzOWticzJ1eXg5In0.aRQlvGh9QDwkxHdGd8v5Ew';
+
+                const popupMap = new popup.mapboxgl.Map({
+                    container: 'map',
+                    style: 'mapbox://styles/mapbox/streets-v12',
+                    center: [gpsData[0].lon, gpsData[0].lat],
+                    zoom: 17,
+                    interactive: false,
+                    attributionControl: false
+                });
+
                 console.log('Adding marker...');
-                
-                const popupMarker = popup.L.marker([gpsData[0].lat, gpsData[0].lon], {
-                    icon: popup.L.divIcon({
-                        className: 'current-position',
-                        html: '<div style="background: #2196F3; width: 20px; height: 20px; border-radius: 50%; border: 4px solid white; box-shadow: 0 0 15px rgba(33,150,243,0.8);"></div>',
-                        iconSize: [28, 28],
-                        iconAnchor: [14, 14]
-                    })
-                }).addTo(popupMap);
-                
-                setTimeout(() => {
-                    popupMap.invalidateSize();
-                    console.log('Map ready!');
-                    
-                    // Try to go fullscreen to hide browser chrome
-                    if (popup.document.documentElement.requestFullscreen) {
-                        popup.document.documentElement.requestFullscreen().catch(err => {
-                            console.log('Fullscreen request failed:', err);
-                        });
-                    }
-                }, 200);
+
+                // Create marker element
+                const markerEl = popup.document.createElement('div');
+                markerEl.style.width = '20px';
+                markerEl.style.height = '20px';
+                markerEl.style.borderRadius = '50%';
+                markerEl.style.background = '#2196F3';
+                markerEl.style.border = '4px solid white';
+                markerEl.style.boxShadow = '0 0 15px rgba(33,150,243,0.8)';
+
+                const popupMarker = new popup.mapboxgl.Marker({ element: markerEl })
+                    .setLngLat([gpsData[0].lon, gpsData[0].lat])
+                    .addTo(popupMap);
+
+                // Wait for map to load
+                await new Promise(resolve => {
+                    popupMap.on('load', () => {
+                        console.log('Map ready!');
+
+                        // Try to go fullscreen to hide browser chrome
+                        if (popup.document.documentElement.requestFullscreen) {
+                            popup.document.documentElement.requestFullscreen().catch(err => {
+                                console.log('Fullscreen request failed:', err);
+                            });
+                        }
+
+                        resolve();
+                    });
+                });
                 
                 console.log('Starting screen capture...');
                 
@@ -507,17 +509,17 @@
                 // Update map as video plays
                 const updateMap = function() {
                     if (!popup || popup.closed) return;
-                    
+
                     const duration = hiddenVideo.duration;
                     const current = hiddenVideo.currentTime;
                     const progress = current / duration;
                     const index = Math.floor(progress * (gpsData.length - 1));
-                    
+
                     if (index >= 0 && index < gpsData.length) {
                         const point = gpsData[index];
                         try {
-                            popupMarker.setLatLng([point.lat, point.lon]);
-                            popupMap.setView([point.lat, point.lon], 17, { animate: false });
+                            popupMarker.setLngLat([point.lon, point.lat]);
+                            popupMap.setCenter([point.lon, point.lat]);
                         } catch (e) {
                             console.error('Update error:', e);
                         }
