@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPS Map Video Recorder</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #1a1a1a; color: white; }
+        .controls { background: #2d2d2d; padding: 15px; display: flex; gap: 15px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+        .left-controls { display: flex; gap: 15px; align-items: center; flex-wrap: wrap; }
+        .file-input-group { display: flex; flex-direction: column; gap: 5px; }
+        .file-input-group label { font-size: 12px; color: #aaa; }
+        .file-btn { background: #4CAF50; color: white; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        input[type="file"] { display: none; }
+        .status { padding: 8px 16px; background: #333; border-radius: 4px; font-size: 14px; }
+        .status.ready { background: #4CAF50; }
+        .record-btn { background: #f44336; color: white; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold; }
+        .record-btn:disabled { background: #666; cursor: not-allowed; }
+        .settings { background: #2d2d2d; padding: 15px; display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+        .setting-group { display: flex; gap: 10px; align-items: center; }
+        .setting-group input, .setting-group select { padding: 5px 10px; border-radius: 4px; border: 1px solid #555; background: #1a1a1a; color: white; }
+        .setting-group input { width: 100px; }
+        .instructions { background: #333; padding: 15px; margin: 15px; border-radius: 4px; line-height: 1.6; }
+        .hidden-video { position: absolute; left: -9999px; }
+        .countdown-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.9); display: none; justify-content: center; align-items: center; z-index: 10000; font-size: 120px; font-weight: bold; }
+        .countdown-overlay.active { display: flex; }
+    </style>
+</head>
+<body>
+    <div class="countdown-overlay" id="countdownOverlay">3</div>
+    
+    <div class="controls">
+        <div class="left-controls">
+            <div class="file-input-group">
+                <label>1. Load Reference Video:</label>
+                <label class="file-btn" for="videoInput">📹 Choose Video<input type="file" id="videoInput" accept="video/*"></label>
+            </div>
+            <div class="file-input-group">
+                <label>2. Load GPS Data:</label>
+                <label class="file-btn" for="gpsInput">📍 Choose GPS File<input type="file" id="gpsInput" accept=".txt"></label>
+            </div>
+            <div class="status" id="status">Ready - Load files</div>
+            <div id="timerDisplay" style="display:none; font-size:24px; font-weight:bold; color:#0f0; background:#000; padding:10px 20px; border-radius:8px; font-family:monospace;">
+                Time: <span id="timeRemaining">--:--</span>
+            </div>
+        </div>
+        <button class="record-btn" id="recordBtn" disabled onclick="startRecording()">⏺ Start Recording</button>
+    </div>
+    
+    <div class="settings">
+        <div class="setting-group"><label>Width:</label><input type="number" id="widthInput" value="1890" readonly></div>
+        <div class="setting-group"><label>Height:</label><input type="number" id="heightInput" value="2430"></div>
+        <div class="setting-group"><label>FPS:</label><input type="number" id="fpsInput" value="60"></div>
+        <div class="setting-group"><label>Zoom:</label><input type="number" id="zoomInput" value="17" min="1" max="19"></div>
+        <div class="setting-group">
+            <label>Map Type:</label>
+            <select id="basemapSelect">
+                <option value="streets">Streets</option>
+                <option value="satellite">Satellite</option>
+                <option value="hybrid">Satellite + Labels</option>
+                <option value="terrain">Terrain</option>
+                <option value="gray">Gray</option>
+            </select>
+        </div>
+        <div style="color: #aaa; font-size: 12px;">Max height: <span id="maxHeight">checking...</span></div>
+    </div>
+    
+    <div class="instructions">
+        <h3>Instructions:</h3>
+        <ol>
+            <li>Load video and GPS data</li>
+            <li>Adjust settings (height, FPS, zoom, map type)</li>
+            <li>Click "Start Recording"</li>
+            <li>Select POPUP WINDOW when sharing</li>
+            <li>Watch timer in main window</li>
+            <li>Stop sharing when timer says "DONE"</li>
+        </ol>
+    </div>
+    
+    <video id="hiddenVideo" class="hidden-video" muted></video>
+
+    <script>
+        let gpsData = [], videoLoaded = false, gpsLoaded = false, mediaRecorder, recordedChunks = [], isRecording = false;
+        const hiddenVideo = document.getElementById('hiddenVideo');
+        const status = document.getElementById('status');
+        const recordBtn = document.getElementById('recordBtn');
+        const countdownOverlay = document.getElementById('countdownOverlay');
+        const widthInput = document.getElementById('widthInput');
+        const heightInput = document.getElementById('heightInput');
+        const fpsInput = document.getElementById('fpsInput');
+        const zoomInput = document.getElementById('zoomInput');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const timeRemaining = document.getElementById('timeRemaining');
+        const basemapSelect = document.getElementById('basemapSelect');
+        const maxScreenHeight = window.screen.availHeight - 100;
+        document.getElementById('maxHeight').textContent = maxScreenHeight + 'px';
+        
+        function parseGPSData(text) {
+            const lines = text.split('\n'), data = [];
+            let currentPoint = {};
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                const latMatch = line.match(/GPS\s+Latitude\s*:\s*(-?\d+\.?\d*)/i);
+                if (latMatch) {
+                    if (currentPoint.lat !== undefined && currentPoint.lon !== undefined) data.push({...currentPoint});
+                    currentPoint = { lat: parseFloat(latMatch[1]), alt: 0 };
+                    continue;
+                }
+                const lonMatch = line.match(/GPS\s+Longitude\s*:\s*(-?\d+\.?\d*)/i);
+                if (lonMatch) { currentPoint.lon = parseFloat(lonMatch[1]); continue; }
+                const altMatch = line.match(/GPS\s+Altitude\s*:\s*(-?\d+\.?\d*)/i);
+                if (altMatch) currentPoint.alt = parseFloat(altMatch[1]);
+            }
+            if (currentPoint.lat !== undefined && currentPoint.lon !== undefined) data.push(currentPoint);
+            return data;
+        }
+        
+        document.getElementById('videoInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            hiddenVideo.src = url;
+            hiddenVideo.load();
+            hiddenVideo.onloadedmetadata = function() {
+                videoLoaded = true;
+                updateStatus();
+                if (hiddenVideo.videoHeight) {
+                    let mapHeight = hiddenVideo.videoHeight;
+                    if (mapHeight > maxScreenHeight) {
+                        mapHeight = maxScreenHeight;
+                        alert('Video height too large. Scaling to: ' + mapHeight + 'px');
+                    }
+                    const mapWidth = Math.round(mapHeight * 7 / 9);
+                    heightInput.value = mapHeight;
+                    widthInput.value = mapWidth;
+                }
+            };
+        });
+        
+        document.getElementById('gpsInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    gpsData = parseGPSData(event.target.result);
+                    if (gpsData.length > 0) {
+                        gpsLoaded = true;
+                        updateStatus();
+                    }
+                };
+                reader.readAsText(file);
+            }
+        });
+        
+        function updateStatus() {
+            if (videoLoaded && gpsLoaded) {
+                status.textContent = '✓ Ready! ' + gpsData.length + ' GPS points';
+                status.className = 'status ready';
+                recordBtn.disabled = false;
+            }
+        }
+        
+        async function startRecording() {
+            try {
+                let width = parseInt(widthInput.value);
+                let height = parseInt(heightInput.value);
+                const fps = parseInt(fpsInput.value);
+                const zoom = parseInt(zoomInput.value);
+                const basemap = basemapSelect.value;
+                
+                const availHeight = window.screen.availHeight - 100;
+                const availWidth = window.screen.availWidth;
+                const maxWidth79 = Math.round(availHeight * 7 / 9);
+                
+                let finalWidth, finalHeight;
+                if (maxWidth79 <= availWidth) {
+                    finalWidth = maxWidth79;
+                    finalHeight = availHeight;
+                } else {
+                    finalWidth = availWidth - 50;
+                    finalHeight = Math.round(finalWidth * 9 / 7);
+                }
+                
+                if (finalWidth !== width || finalHeight !== height) {
+                    alert('Adjusting to max: ' + finalWidth + 'x' + finalHeight);
+                }
+                
+                width = finalWidth;
+                height = finalHeight;
+                
+                const popup = window.open('', 'GPSMap', 'width=' + width + ',height=' + height + ',left=0,top=0,resizable=yes');
+                if (!popup) {
+                    alert('Popup blocked!');
+                    return;
+                }
+                
+                const html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Map</title>' +
+                    '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>' +
+                    '<style>*{margin:0;padding:0}body{overflow:hidden;background:#fff}#map{width:100vw;height:100vh}</style>' +
+                    '</head><body><div id="map"></div>' +
+                    '<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></scr' + 'ipt></body></html>';
+                
+                popup.document.write(html);
+                popup.document.close();
+                
+                await new Promise((resolve, reject) => {
+                    let attempts = 0;
+                    const check = setInterval(() => {
+                        attempts++;
+                        if (attempts > 50) { clearInterval(check); reject(new Error('Timeout')); return; }
+                        if (popup.L) { clearInterval(check); resolve(); }
+                    }, 200);
+                });
+                
+                const pMap = popup.L.map('map', {
+                    zoomControl: false, attributionControl: false, dragging: false,
+                    touchZoom: false, doubleClickZoom: false, scrollWheelZoom: false,
+                    boxZoom: false, keyboard: false
+                }).setView([gpsData[0].lat, gpsData[0].lon], zoom);
+                
+                let tileUrl, overlayUrl, maxZoom = 19;
+                if (basemap === 'satellite') {
+                    tileUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+                } else if (basemap === 'hybrid') {
+                    tileUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+                    overlayUrl = 'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+                } else if (basemap === 'terrain') {
+                    tileUrl = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
+                    maxZoom = 17;
+                } else if (basemap === 'gray') {
+                    tileUrl = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+                } else {
+                    tileUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+                }
+                
+                popup.L.tileLayer(tileUrl, { maxZoom: maxZoom }).addTo(pMap);
+                if (overlayUrl) popup.L.tileLayer(overlayUrl, { maxZoom: maxZoom }).addTo(pMap);
+                
+                const pMarker = popup.L.marker([gpsData[0].lat, gpsData[0].lon], {
+                    icon: popup.L.divIcon({
+                        className: 'current-position',
+                        html: '<div style="background: #2196F3; width: 20px; height: 20px; border-radius: 50%; border: 4px solid white; box-shadow: 0 0 15px rgba(33,150,243,0.8);"></div>',
+                        iconSize: [28, 28], iconAnchor: [14, 14]
+                    })
+                }).addTo(pMap);
+                
+                setTimeout(() => pMap.invalidateSize(), 200);
+                
+                const stream = await navigator.mediaDevices.getDisplayMedia({
+                    video: { width, height, frameRate: fps, displaySurface: "window" },
+                    audio: false
+                });
+                
+                hiddenVideo.currentTime = 0;
+                hiddenVideo.pause();
+                
+                countdownOverlay.classList.add('active');
+                await new Promise(resolve => {
+                    let c = 3;
+                    countdownOverlay.textContent = c;
+                    const i = setInterval(() => {
+                        c--;
+                        if (c > 0) countdownOverlay.textContent = c;
+                        else { clearInterval(i); countdownOverlay.classList.remove('active'); resolve(); }
+                    }, 1000);
+                });
+                
+                recordedChunks = [];
+                const bitrate = Math.round((width * height / (1920 * 1080)) * 20000000 * 1.5);
+                const opts = { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: bitrate };
+                if (!MediaRecorder.isTypeSupported(opts.mimeType)) opts.mimeType = 'video/webm;codecs=vp8';
+                
+                mediaRecorder = new MediaRecorder(stream, opts);
+                mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'gps-map-' + width + 'x' + height + '.webm';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    if (popup && !popup.closed) popup.close();
+                    status.textContent = '✓ Saved!';
+                    recordBtn.disabled = false;
+                    timerDisplay.style.display = 'none';
+                };
+                
+                stream.getVideoTracks()[0].addEventListener('ended', () => {
+                    if (isRecording) {
+                        isRecording = false;
+                        hiddenVideo.pause();
+                        if (popup && !popup.closed) popup.close();
+                    }
+                });
+                
+                const update = () => {
+                    if (!popup || popup.closed) return;
+                    const current = hiddenVideo.currentTime;
+                    const duration = hiddenVideo.duration;
+                    const remaining = duration - current;
+                    const mins = Math.floor(remaining / 60);
+                    const secs = Math.floor(remaining % 60);
+                    timeRemaining.textContent = mins + ':' + secs.toString().padStart(2, '0');
+                    if (remaining < 5) {
+                        timeRemaining.style.color = '#f00';
+                        timerDisplay.style.background = '#300';
+                    }
+                    if (hiddenVideo.ended || remaining < 0.5) {
+                        timeRemaining.textContent = 'DONE - STOP SHARING!';
+                        timeRemaining.style.color = '#f00';
+                        timerDisplay.style.background = '#f00';
+                        return;
+                    }
+                    const prog = current / duration;
+                    const idx = Math.floor(prog * (gpsData.length - 1));
+                    if (idx >= 0 && idx < gpsData.length) {
+                        const pt = gpsData[idx];
+                        try {
+                            pMarker.setLatLng([pt.lat, pt.lon]);
+                            pMap.setView([pt.lat, pt.lon], zoom, { animate: false });
+                        } catch (e) {}
+                    }
+                };
+                
+                timerDisplay.style.display = 'block';
+                mediaRecorder.start();
+                isRecording = true;
+                recordBtn.disabled = true;
+                hiddenVideo.play();
+                hiddenVideo.addEventListener('timeupdate', update);
+                
+            } catch (err) {
+                console.error(err);
+                countdownOverlay.classList.remove('active');
+                alert('Error: ' + err.message);
+            }
+        }
+    </script>
+</body>
+</html>
